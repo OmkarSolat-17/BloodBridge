@@ -3,6 +3,7 @@ name: BloodBridge CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -78,7 +79,18 @@ jobs:
         run: |
           flask db upgrade --sql > /tmp/bloodbridge-postgresql-migration.sql
           grep -q 'CREATE TABLE blood_banks' /tmp/bloodbridge-postgresql-migration.sql
-      - name: Live PostgreSQL and Redis smoke test
+      - name: Live PostgreSQL migration
+        working-directory: Backend
+        env:
+          FLASK_APP: app:app
+          BLOODBRIDGE_DEMO_MODE: "false"
+          JWT_SECRET_KEY: ci-only-secret-not-for-deployment-0123456789
+          REDIS_URL: redis://localhost:6379/0
+          BLOODBRIDGE_ADMIN_EMAIL: ci-admin@example.test
+          BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
+          DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/bloodbridge
+        run: flask db upgrade
+      - name: Live PostgreSQL schema check and admin bootstrap
         working-directory: Backend
         env:
           FLASK_APP: app:app
@@ -89,10 +101,19 @@ jobs:
           BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
           DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/bloodbridge
         run: |
-          flask db upgrade
           flask db check
           flask bootstrap-admin
-          python tests/smoke_production_services.py
+      - name: Live PostgreSQL and Redis API smoke test
+        working-directory: Backend
+        env:
+          FLASK_APP: app:app
+          BLOODBRIDGE_DEMO_MODE: "false"
+          JWT_SECRET_KEY: ci-only-secret-not-for-deployment-0123456789
+          REDIS_URL: redis://localhost:6379/0
+          BLOODBRIDGE_ADMIN_EMAIL: ci-admin@example.test
+          BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
+          DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/bloodbridge
+        run: python tests/smoke_production_services.py
       - name: Container stack configuration validation
         env:
           POSTGRES_PASSWORD: ci-postgres-url-safe-password
