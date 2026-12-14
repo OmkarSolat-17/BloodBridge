@@ -1,5 +1,5 @@
-Flask
-Flask-CORS
-Flask-SQLAlchemy
-Flask-JWT-Extended
-python-dotenv
+Flask>=3.0,<4.0
+Flask-CORS>=4.0,<6.0
+Flask-SQLAlchemy>=3.1,<4.0
+Flask-JWT-Extended>=4.6,<5.0
+python-dotenv>=1.0,<2.0

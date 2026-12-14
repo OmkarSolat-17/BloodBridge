@@ -13,6 +13,9 @@ class Donor(db.Model):
         unique=True,
         nullable=True)
 
+    # Random per-profile capability used by this demo in lieu of a full account flow.
+    access_token = db.Column(db.String(128), unique=True, nullable=True)
+
     name = db.Column(db.String(100), nullable=False)
 
     phone = db.Column(db.String(20), nullable=False)
@@ -41,10 +44,9 @@ class Donor(db.Model):
         return {
             "id": self.id,
             "name": self.name,
-            "phone": self.phone,
+            # Phone and precise coordinates are private donor data. Do not
+            # serialize them in public list/profile or alert responses.
             "blood_type": self.blood_type,
-            "latitude": self.latitude,
-            "longitude": self.longitude,
             "last_donation_date": (
                 self.last_donation_date.isoformat()
                 if self.last_donation_date
@@ -59,6 +61,8 @@ class BloodBank(db.Model):
     __tablename__ = "blood_banks"
 
     id = db.Column(db.Integer, primary_key=True)
+
+    owner_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
 
     name = db.Column(db.String(150), nullable=False)
 
@@ -161,6 +165,7 @@ class EmergencyRequest(db.Model):
     requester_name = db.Column(db.String(100), nullable=True)
     requester_phone = db.Column(db.String(20), nullable=True)
     raw_text = db.Column(db.Text, nullable=True)
+    request_token = db.Column(db.String(128), unique=True, nullable=True)
     matched_bank_id = db.Column(
         db.Integer,
         db.ForeignKey("blood_banks.id"),
@@ -177,20 +182,15 @@ class EmergencyRequest(db.Model):
     def to_dict(self):
         return {
             "id": self.id,
-            "patient_name": self.patient_name,
             "blood_type": self.blood_type,
             "units_required": self.units_required,
-            "hospital_name": self.hospital_name,
-            "latitude": self.latitude,
-            "longitude": self.longitude,
+            "area": "Nearby area",
             "urgency": self.urgency,
             "urgency_level": self.urgency,
             "status": self.status,
-            "requester_name": self.requester_name,
-            "requester_phone": self.requester_phone,
-            "raw_text": self.raw_text,
+            # Requester contact, free text and precise location remain private
+            # until a real consent/authentication flow is implemented.
             "matched_bank_id": self.matched_bank_id,
-            "matched_donor_id": self.matched_donor_id,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
 
@@ -386,7 +386,6 @@ class DonorAlert(db.Model):
             "id": self.id,
             "emergency_request_id": self.emergency_request_id,
             "request_id": self.emergency_request_id,
-            "donor_id": self.donor_id,
             "status": self.status,
             "created_at": self.created_at.isoformat()
             if self.created_at else None
@@ -401,6 +400,7 @@ class DemandHistory(db.Model):
     date = db.Column(db.Date, nullable=False)
     units_requested = db.Column(db.Integer, nullable=False)
     units_donated = db.Column(db.Integer, nullable=False)
+    data_source = db.Column(db.String(120), nullable=False, default="user-submitted historical data (unverified)")
 
     def to_dict(self):
         return {
@@ -409,7 +409,8 @@ class DemandHistory(db.Model):
             "blood_type": self.blood_type,
             "date": self.date.isoformat(),
             "units_requested": self.units_requested,
-            "units_donated": self.units_donated
+            "units_donated": self.units_donated,
+            "data_source": self.data_source
         }
 
 class Prediction(db.Model):
@@ -419,6 +420,7 @@ class Prediction(db.Model):
     region = db.Column(db.String(100), nullable=False)
     blood_type = db.Column(db.String(5), nullable=False)
     risk_score = db.Column(db.String(20), nullable=False)
+    data_source = db.Column(db.String(120), nullable=False, default="user-submitted historical data (unverified)")
     forecast_window_start = db.Column(db.Date, nullable=True)
     forecast_window_end = db.Column(db.Date, nullable=True)
     generated_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -429,6 +431,7 @@ class Prediction(db.Model):
             "region": self.region,
             "blood_type": self.blood_type,
             "risk_score": self.risk_score,
+            "data_source": self.data_source,
             "forecast_window_start": (
                 self.forecast_window_start.isoformat()
                 if self.forecast_window_start else None

@@ -2,6 +2,8 @@ from flask import Blueprint, request, jsonify
 from database.database import db
 from database.models import Donor, User
 from datetime import date, timedelta, datetime
+import secrets
+from hmac import compare_digest
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 
 donor_bp = Blueprint(
@@ -9,6 +11,13 @@ donor_bp = Blueprint(
     __name__,
     url_prefix="/api/donors"
 )
+
+
+def donor_token_error(donor):
+    supplied = request.headers.get("X-Donor-Token", "")
+    if not donor.access_token or not supplied or not compare_digest(donor.access_token, supplied):
+        return jsonify({"status": "error", "message": "A valid donor profile token is required"}), 401
+    return None
 
 # ============================================================
 # STEP 4C
@@ -71,76 +80,47 @@ def get_donor_by_user(user_id):
 
 @donor_bp.route("/register", methods=["POST"])
 def register_donor():
-
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     verify_jwt_in_request(optional=True)
     user_id = get_jwt_identity()
     user_id = int(user_id) if user_id is not None else None
 
-    required_fields = [
-        "name",
-        "phone",
-        "blood_type",
-        "latitude",
-        "longitude"
-    ]
+    required_fields = ("name", "phone", "blood_type", "latitude", "longitude")
+    missing = [field for field in required_fields if data.get(field) in (None, "")]
+    if missing:
+        return jsonify({"status": "error", "message": f"Missing required fields: {', '.join(missing)}"}), 400
 
-    for field in required_fields:
-        if field not in data:
-            return jsonify({
-                "status": "error",
-                "message": f"Missing required field: {field}"
-            }), 400
+    name = str(data["name"]).strip()
+    phone = str(data["phone"]).strip()
+    blood_type = str(data["blood_type"]).strip().upper()
+    if len(name) > 100 or len(phone) > 20:
+        return jsonify({"status": "error", "message": "Name or phone is too long"}), 400
+    if blood_type not in {"O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"}:
+        return jsonify({"status": "error", "message": "Invalid blood_type"}), 400
+    try:
+        latitude, longitude = float(data["latitude"]), float(data["longitude"])
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "message": "latitude and longitude must be valid coordinates"}), 400
+    last_donation = None
+    if data.get("last_donation_date"):
+        try:
+            last_donation = datetime.strptime(data["last_donation_date"], "%Y-%m-%d").date()
+            if last_donation > date.today():
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "last_donation_date must be a past or current YYYY-MM-DD date"}), 400
+    if Donor.query.filter_by(phone=phone).first():
+        return jsonify({"status": "error", "message": "A donor profile with this phone already exists"}), 409
 
-    if user_id is None:
-        phone_digits = "".join(
-            ch for ch in str(data["phone"])
-            if ch.isdigit()
-        ) or "anonymous"
-        base_email = f"donor_{phone_digits}@bloodbridge.local"
-        email = base_email
-        suffix = 1
-
-        while User.query.filter_by(email=email).first():
-            suffix += 1
-            email = base_email.replace("@", f"_{suffix}@")
-
-        user = User(
-            name=data["name"],
-            email=email,
-            role="donor"
-        )
-        user.set_password("bloodbridge-demo")
-        db.session.add(user)
-        db.session.flush()
-        user_id = user.id
-
-    donor = Donor(
-        user_id=user_id,
-        name=data["name"],
-        phone=data["phone"],
-        blood_type=data["blood_type"],
-        latitude=data["latitude"],
-        longitude=data["longitude"],
-        last_donation_date=(datetime.strptime(
-            data["last_donation_date"],"%Y-%m-%d").date()
-        if data.get("last_donation_date")
-        else None),
-        total_donations=data.get("total_donations", 0),
-        opted_in_for_alerts=data.get(
-            "opted_in_for_alerts",
-            True
-        )
-    )
-
+    donor = Donor(user_id=user_id, access_token=secrets.token_urlsafe(48), name=name, phone=phone, blood_type=blood_type,
+                  latitude=latitude, longitude=longitude, last_donation_date=last_donation,
+                  total_donations=0, opted_in_for_alerts=bool(data.get("opted_in_for_alerts", True)))
     db.session.add(donor)
     db.session.commit()
-
-    return jsonify({
-        "status": "success",
-        "message": "Donor registered successfully",
-        "donor": donor.to_dict()
-    }), 201
+    return jsonify({"status": "success", "message": "Donor registered successfully",
+                    "donor": donor.to_dict(), "access_token": donor.access_token}), 201
 
 def donor_eligibility_payload(donor):
     if donor.last_donation_date is None:
@@ -162,17 +142,11 @@ def donor_eligibility_payload(donor):
 
 @donor_bp.route("", methods=["GET"])
 def get_donors():
-
     donors = Donor.query.all()
-
-    return jsonify({
-        "status": "success",
-        "count": len(donors),
-        "donors": [
-            donor.to_dict()
-            for donor in donors
-        ]
-    }), 200
+    counts = {}
+    for donor in donors:
+        counts[donor.blood_type] = counts.get(donor.blood_type, 0) + 1
+    return jsonify({"status": "success", "count": len(donors), "blood_group_counts": counts})
 
 @donor_bp.route("/<int:donor_id>", methods=["GET"])
 def get_donor(donor_id):
@@ -184,6 +158,9 @@ def get_donor(donor_id):
             "status": "error",
             "message": "Donor not found"
         }), 404
+    token_error = donor_token_error(donor)
+    if token_error:
+        return token_error
 
     return jsonify({
         "status": "success",
@@ -205,6 +182,9 @@ def check_donor_eligibility(donor_id):
             "status": "error",
             "message": "Donor not found"
         }), 404
+    token_error = donor_token_error(donor)
+    if token_error:
+        return token_error
 
     payload = donor_eligibility_payload(donor)
     payload.update({
@@ -214,66 +194,43 @@ def check_donor_eligibility(donor_id):
 
     return jsonify(payload), 200
 
+@donor_bp.route("/<int:donor_id>/preferences", methods=["PUT"])
+def update_alert_preferences(donor_id):
+    donor = db.session.get(Donor, donor_id)
+    if not donor:
+        return jsonify({"status": "error", "message": "Donor not found"}), 404
+    token_error = donor_token_error(donor)
+    if token_error:
+        return token_error
+    data = request.get_json(silent=True) or {}
+    value = data.get("opted_in_for_alerts")
+    if not isinstance(value, bool):
+        return jsonify({"status": "error", "message": "opted_in_for_alerts must be a boolean"}), 400
+    donor.opted_in_for_alerts = value
+    db.session.commit()
+    return jsonify({"status": "success", "message": "Alert preference updated", "donor": donor.to_dict()}), 200
+
+
 @donor_bp.route("/<int:donor_id>/donations", methods=["POST"])
 def log_donation(donor_id):
-
     donor = db.session.get(Donor, donor_id)
-
     if not donor:
-        return jsonify({
-            "status": "error",
-            "message": "Donor not found"
-        }), 404
-
-    data = request.get_json() or {}
-    donation_date = data.get("donation_date")
-
-    if donation_date:
-        try:
-            donor.last_donation_date = datetime.strptime(
-                donation_date,
-                "%Y-%m-%d"
-            ).date()
-        except ValueError:
-            return jsonify({
-                "status": "error",
-                "message": "donation_date must be YYYY-MM-DD"
-            }), 400
-
-    if user_id is None:
-        phone_digits = "".join(
-            ch for ch in str(data["phone"])
-            if ch.isdigit()
-        ) or "anonymous"
-        base_email = f"donor_{phone_digits}@bloodbridge.local"
-        email = base_email
-        suffix = 1
-
-        while User.query.filter_by(email=email).first():
-            suffix += 1
-            email = base_email.replace("@", f"_{suffix}@")
-
-        user = User(
-            name=data["name"],
-            email=email,
-            role="donor"
-        )
-        user.set_password("bloodbridge-demo")
-        db.session.add(user)
-        db.session.flush()
-        user_id = user.id
-    else:
-        donor.last_donation_date = date.today()
-
+        return jsonify({"status": "error", "message": "Donor not found"}), 404
+    token_error = donor_token_error(donor)
+    if token_error:
+        return token_error
+    data = request.get_json(silent=True) or {}
+    try:
+        donation_date = datetime.strptime(data.get("donation_date", date.today().isoformat()), "%Y-%m-%d").date()
+        if donation_date > date.today():
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "message": "donation_date must be a past or current YYYY-MM-DD date"}), 400
+    donor.last_donation_date = donation_date
     donor.total_donations = (donor.total_donations or 0) + 1
     db.session.commit()
-
-    return jsonify({
-        "status": "success",
-        "message": "Donation logged successfully",
-        "donor": donor.to_dict(),
-        "eligibility": donor_eligibility_payload(donor)
-    }), 200
+    return jsonify({"status": "success", "message": "Donation logged successfully",
+                    "donor": donor.to_dict(), "eligibility": donor_eligibility_payload(donor)}), 200
 
 # ============================================================
 # STEP 6C
@@ -388,6 +345,10 @@ def delete_donor(donor_id):
         }),404
 
 
+    token_error = donor_token_error(donor)
+    if token_error:
+        return token_error
+
     db.session.delete(donor)
 
     db.session.commit()
@@ -413,6 +374,10 @@ def donor_dashboard(donor_id):
             "message":"Donor not found"
         }),404
 
+
+    token_error = donor_token_error(donor)
+    if token_error:
+        return token_error
 
     return jsonify({
 

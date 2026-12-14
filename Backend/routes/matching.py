@@ -104,21 +104,18 @@ def find_nearby_donors():
 
         if distance <= radius:
 
+            distance_band = max(5, int((distance + 4.999) // 5) * 5)
             nearby_donors.append({
-                "id": donor.id,
-                "name": donor.name,
                 "blood_type": donor.blood_type,
-                "phone": donor.phone,
-                "latitude": donor.latitude,
-                "longitude": donor.longitude,
-                "distance_km": round(distance, 2),
-                "total_donations": donor.total_donations
+                "approximate_distance": f"within {distance_band} km",
+                "approximate_area": "Nearby area; exact donor identity and address hidden",
+                "_distance_km": distance,
             })
 
     # Closest donors first
-    nearby_donors.sort(
-        key=lambda donor: donor["distance_km"]
-    )
+    nearby_donors.sort(key=lambda donor: donor["_distance_km"])
+    for donor in nearby_donors:
+        donor.pop("_distance_km", None)
 
     return jsonify({
         "status": "success",
