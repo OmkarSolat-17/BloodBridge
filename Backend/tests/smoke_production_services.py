@@ -2,13 +2,20 @@
 
 Run only after `flask db upgrade` with PostgreSQL and Redis configured.
 """
-from app import app, db
+import sys
+from pathlib import Path
+
+# Running this file directly sets sys.path[0] to Backend/tests, not Backend.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app import app, db  # noqa: E402
 
 
 def main():
     phase = "non-demo configuration"
     try:
         assert app.config["DEMO_MODE"] is False, "smoke test must run in non-demo mode"
+        phase = "PostgreSQL connection"
         with app.app_context():
             assert db.engine.dialect.name == "postgresql", db.engine.dialect.name
         phase = "PostgreSQL and Redis readiness"
