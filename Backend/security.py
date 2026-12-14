@@ -29,8 +29,8 @@ def require_role(*roles):
 
 
 def require_bank_owner(bank):
-    """Demo writes are explicitly open; normal mode is account- and bank-scoped."""
-    if current_app.config.get("DEMO_MODE", False):
+    """Require an account-scoped bank owner unless an isolated test opts out."""
+    if current_app.config.get("AUTH_BYPASS", False):
         return None
     user, error = require_role("blood_bank", "admin")
     if error:

@@ -13,8 +13,8 @@ class Donor(db.Model):
         unique=True,
         nullable=True)
 
-    # Random per-profile capability used by this demo in lieu of a full account flow.
-    access_token = db.Column(db.String(128), unique=True, nullable=True)
+    # Store only a SHA-256 digest of the one-time bearer capability.
+    access_token_hash = db.Column(db.String(64), unique=True, nullable=True, index=True)
 
     name = db.Column(db.String(100), nullable=False)
 
@@ -32,7 +32,8 @@ class Donor(db.Model):
 
     opted_in_for_alerts = db.Column(
         db.Boolean,
-        default=True
+        default=False,
+        nullable=False
     )
 
     created_at = db.Column(
@@ -56,6 +57,18 @@ class Donor(db.Model):
             "opted_in_for_alerts": self.opted_in_for_alerts,
             "created_at": self.created_at.isoformat()
         }
+
+class DonorConsentEvent(db.Model):
+    __tablename__ = "donor_consent_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    donor_id = db.Column(db.Integer, db.ForeignKey("donors.id", ondelete="SET NULL"),
+                         nullable=True, index=True)
+    purpose = db.Column(db.String(80), nullable=False, default="emergency donor alerts")
+    action = db.Column(db.String(20), nullable=False)  # granted or withdrawn
+    notice_version = db.Column(db.String(40), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
 
 class BloodBank(db.Model):
     __tablename__ = "blood_banks"
@@ -90,8 +103,35 @@ class BloodBank(db.Model):
             "created_at": self.created_at.isoformat()
         }
 
+class BloodBankApprovalEvent(db.Model):
+    """Audit of app-level listing approval; not independent identity verification."""
+    __tablename__ = "blood_bank_approval_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    blood_bank_id = db.Column(db.Integer, db.ForeignKey("blood_banks.id", ondelete="CASCADE"),
+                              nullable=False, index=True)
+    actor_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"),
+                              nullable=True, index=True)
+    previous_approved = db.Column(db.Boolean, nullable=False)
+    new_approved = db.Column(db.Boolean, nullable=False)
+    reason = db.Column(db.String(500), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "blood_bank_id": self.blood_bank_id,
+            "actor_user_id": self.actor_user_id,
+            "previous_approved": self.previous_approved,
+            "new_approved": self.new_approved,
+            "reason": self.reason,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
 class Stock(db.Model):
     __tablename__ = "stock"
+    __table_args__ = (db.UniqueConstraint("blood_bank_id", "blood_type", name="uq_stock_bank_group"),)
 
     id = db.Column(db.Integer, primary_key=True)
 
@@ -123,6 +163,9 @@ class Stock(db.Model):
         default=datetime.utcnow,
         onupdate=datetime.utcnow
     )
+    source = db.Column(db.String(120), nullable=False, default="bank-submitted; unverified")
+    observed_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    verification_state = db.Column(db.String(30), nullable=False, default="unverified")
 
     # Relationship with BloodBank
     blood_bank = db.relationship(
@@ -140,8 +183,19 @@ class Stock(db.Model):
             "blood_type": self.blood_type,
             "units_available": self.units_available,
             "reserved_units": self.reserved_units,
-            "last_updated": self.last_updated.isoformat()
+            "last_updated": self.last_updated.isoformat() if self.last_updated else None,
+            "source": self.source or "unknown source",
+            "observed_at": self.observed_at.isoformat() if self.observed_at else None,
+            "freshness_status": self.freshness_status,
+            "verification_state": self.verification_state or "unverified"
         }
+
+    @property
+    def freshness_status(self):
+        if not self.observed_at:
+            return "stale"
+        age_hours = (datetime.utcnow() - self.observed_at).total_seconds() / 3600
+        return "fresh" if 0 <= age_hours <= 48 else "stale"
 
 class EmergencyRequest(db.Model):
     __tablename__ = "emergency_requests"
@@ -165,7 +219,10 @@ class EmergencyRequest(db.Model):
     requester_name = db.Column(db.String(100), nullable=True)
     requester_phone = db.Column(db.String(20), nullable=True)
     raw_text = db.Column(db.Text, nullable=True)
-    request_token = db.Column(db.String(128), unique=True, nullable=True)
+    request_token_hash = db.Column(db.String(64), unique=True, nullable=True, index=True)
+    request_token_version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    idempotency_key_hash = db.Column(db.String(64), unique=True, nullable=True, index=True)
+    idempotency_payload_hash = db.Column(db.String(64), nullable=True)
     matched_bank_id = db.Column(
         db.Integer,
         db.ForeignKey("blood_banks.id"),
@@ -194,8 +251,51 @@ class EmergencyRequest(db.Model):
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
 
+class StockReservation(db.Model):
+    __tablename__ = "stock_reservations"
+    __table_args__ = (db.UniqueConstraint("emergency_request_id", name="uq_reservation_request"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    emergency_request_id = db.Column(db.Integer, db.ForeignKey("emergency_requests.id"), nullable=False, index=True)
+    stock_id = db.Column(db.Integer, db.ForeignKey("stock.id"), nullable=False, index=True)
+    units = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="active")
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    stock = db.relationship("Stock")
+    emergency_request = db.relationship("EmergencyRequest", backref=db.backref("reservation", uselist=False))
+
+    def to_dict(self):
+        return {"id": self.id, "emergency_request_id": self.emergency_request_id,
+                "blood_bank_id": self.stock.blood_bank_id if self.stock else None,
+                "blood_type": self.stock.blood_type if self.stock else None,
+                "units": self.units, "status": self.status,
+                "expires_at": self.expires_at.isoformat() if self.expires_at else None}
+
+
+class RequestEvent(db.Model):
+    __tablename__ = "request_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    emergency_request_id = db.Column(db.Integer, db.ForeignKey("emergency_requests.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type = db.Column(db.String(40), nullable=False)
+    from_status = db.Column(db.String(20), nullable=True)
+    to_status = db.Column(db.String(20), nullable=True)
+    actor_type = db.Column(db.String(20), nullable=False, default="system")
+    actor_id = db.Column(db.Integer, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    def to_dict(self):
+        return {"event_type": self.event_type, "from_status": self.from_status,
+                "to_status": self.to_status, "actor_type": self.actor_type,
+                "created_at": self.created_at.isoformat() if self.created_at else None}
+
+
 class DonorResponse(db.Model):
     __tablename__ = "donor_responses"
+    __table_args__ = (db.UniqueConstraint("emergency_request_id", "donor_id", name="uq_response_request_donor"),)
 
     id = db.Column(
         db.Integer,
@@ -387,6 +487,11 @@ class DonorAlert(db.Model):
             "emergency_request_id": self.emergency_request_id,
             "request_id": self.emergency_request_id,
             "status": self.status,
+            # `sent` is an internal response-availability state; no SMS, push,
+            # email, or other external delivery provider is connected.
+            "delivery_channel": "in_app",
+            "delivery_state": "available_in_app_only",
+            "external_delivery": False,
             "created_at": self.created_at.isoformat()
             if self.created_at else None
         }
@@ -421,8 +526,8 @@ class Prediction(db.Model):
     blood_type = db.Column(db.String(5), nullable=False)
     risk_score = db.Column(db.String(20), nullable=False)
     data_source = db.Column(db.String(120), nullable=False, default="user-submitted historical data (unverified)")
-    forecast_window_start = db.Column(db.Date, nullable=True)
-    forecast_window_end = db.Column(db.Date, nullable=True)
+    analysis_window_start = db.Column("forecast_window_start", db.Date, nullable=True)
+    analysis_window_end = db.Column("forecast_window_end", db.Date, nullable=True)
     generated_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
@@ -432,19 +537,29 @@ class Prediction(db.Model):
             "blood_type": self.blood_type,
             "risk_score": self.risk_score,
             "data_source": self.data_source,
-            "forecast_window_start": (
-                self.forecast_window_start.isoformat()
-                if self.forecast_window_start else None
+            "analysis_window_start": (
+                self.analysis_window_start.isoformat()
+                if self.analysis_window_start else None
             ),
-            "forecast_window_end": (
-                self.forecast_window_end.isoformat()
-                if self.forecast_window_end else None
+            "analysis_window_end": (
+                self.analysis_window_end.isoformat()
+                if self.analysis_window_end else None
             ),
             "generated_at": (
                 self.generated_at.isoformat()
                 if self.generated_at else None
             )
         }
+
+class RateLimitBucket(db.Model):
+    __tablename__ = "rate_limit_buckets"
+    __table_args__ = (db.UniqueConstraint("bucket_key", "window_start", name="uq_rate_limit_bucket_window"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    bucket_key = db.Column(db.String(64), nullable=False, index=True)
+    window_start = db.Column(db.DateTime, nullable=False, index=True)
+    request_count = db.Column(db.Integer, nullable=False, default=0)
+
 
 class User(db.Model):
 

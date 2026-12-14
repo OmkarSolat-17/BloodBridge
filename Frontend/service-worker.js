@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bloodbridge-shell-v4';
+const CACHE_NAME = 'bloodbridge-shell-v8';
 const APP_SHELL = ['/', '/manifest.json', '/assets/styles.css', '/assets/app.js', '/assets/icon.svg', '/assets/icon-192.png', '/assets/icon-512.png'];
 
 self.addEventListener('install', event => {
@@ -14,6 +14,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Never cache or serve the administrative session page as the public offline shell.
+  if (url.pathname === '/admin') return;
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(fetch(event.request).catch(() => new Response(JSON.stringify({status:'error',message:'You are offline. Live BloodBridge data is unavailable.'}), {status:503,headers:{'Content-Type':'application/json'}})));
     return;

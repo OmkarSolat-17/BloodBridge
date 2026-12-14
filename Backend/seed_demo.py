@@ -2,7 +2,8 @@
 from datetime import date, timedelta
 
 from database.database import db
-from database.models import BloodBank, DemandHistory, Donor, Prediction, Stock
+from database.models import (BloodBank, DemandHistory, Donor, DonorConsentEvent,
+                             Prediction, Stock)
 
 BLOOD_TYPES = ("O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+")
 
@@ -30,7 +31,8 @@ def seed_demo_data():
             else:
                 units = max(1, ((bank_index + 2) * (BLOOD_TYPES.index(blood_type) + 1)) % 9)
             db.session.add(Stock(blood_bank_id=bank.id, blood_type=blood_type,
-                                 units_available=units, reserved_units=0))
+                                 units_available=units, reserved_units=0,
+                                 source="simulated demo data", verification_state="simulated"))
 
     donors = [
         Donor(name="Demo Donor A", phone="+91 90000 10001", blood_type="O-",
@@ -51,6 +53,13 @@ def seed_demo_data():
               opted_in_for_alerts=True),
     ]
     db.session.add_all(donors)
+    db.session.flush()
+    for donor in donors:
+        if donor.opted_in_for_alerts:
+            db.session.add(DonorConsentEvent(
+                donor_id=donor.id, purpose="demo in-app emergency alerts",
+                action="granted", notice_version="simulated-demo-consent-v1",
+            ))
 
     # Synthetic 12-month historical demand series. Clearly identified as demo
     # data in dashboard labels; no live e-RaktKosh connection is implied.

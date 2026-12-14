@@ -1,3 +1,8 @@
+"""Legacy appointment routes; intentionally not registered until ownership checks exist.
+
+These handlers must not be added to the app without donor-token and bank-owner
+authorization plus regression tests. The current product flow does not expose appointments.
+"""
 from flask import Blueprint, request, jsonify
 from database.database import db
 from database.models import Appointment, Donor, BloodBank

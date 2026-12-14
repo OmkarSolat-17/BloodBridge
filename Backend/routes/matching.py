@@ -83,15 +83,12 @@ def find_nearby_donors():
 
     for donor in donors:
 
-        # Check eligibility
+        # This fixed interval is a self-reported reminder only, not clinical screening.
         if donor.last_donation_date is not None:
 
-            next_eligible_date = (
-                donor.last_donation_date
-                + timedelta(days=90)
-            )
+            next_reminder_date = donor.last_donation_date + timedelta(days=90)
 
-            if today < next_eligible_date:
+            if today < next_reminder_date:
                 continue
 
         # Calculate distance
@@ -122,5 +119,6 @@ def find_nearby_donors():
         "blood_type_requested": blood_type,
         "radius_km": radius,
         "count": len(nearby_donors),
-        "donors": nearby_donors
+        "donors": nearby_donors,
+        "notice": "Potential donor leads only; date-based intervals are not clinical eligibility. A licensed blood centre must screen responders."
     }), 200

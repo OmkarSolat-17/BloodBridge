@@ -4,6 +4,10 @@
 
 **Audit date:** 22 October 2026. This review covers the current repository, its API/models/tests, the reconstructed frontend, the existing README/project review, and official public product/policy references listed at the end. The original `PPSU-SIH-2026-53.pdf` and the pasted PRD are not present as files in this checkout; `PROJECT_REVIEW.md` records the earlier deck/PRD analysis. Preserve a copy of the approved problem statement, current PRD, and deck in the project if they are still the source of requirements.
 
+### Implementation status update — 22 October 2026
+
+Phase 1 now includes disabled appointment APIs, capability authorization and rotation, explicit donor opt-in, idempotent/atomic request flows, request-linked reservations/events/expiry CLI, tested SQLite compatibility migrations, an Alembic baseline and SQLite adoption command, Redis-backed shared quotas for non-demo mode, safe demo authorization/CORS boundaries, CI checks, dependency auditing, tab-scoped browser tokens, a bank-owner response flow for acknowledge/callback/decline with audited events and provisional-hold release/fallback, a descriptive historical unmet-demand indicator with an explicit three-month coverage gate (no future forecast), a local Docker Compose stack whose web port binds to loopback, and a protected admin listing-review console with reasoned approval audit history. Donor alerts now use an explicit in-app inbox adapter (`external_delivery: false`), and app-level listing approval is not presented as independent bank identity verification. The current code-level suite passes: 35 tests (33 API tests plus 2 static frontend accessibility checks for named controls/buttons and image alt attributes), Python compile, JavaScript syntax, critical Ruff checks, dependency audit, YAML parsing, `git diff --check`, and a fresh SQLite Alembic upgrade/schema check/admin bootstrap. These static checks are not a browser, keyboard, screen-reader, or WCAG audit. Docker is unavailable here, so Compose config/runtime and the configured PostgreSQL/Redis CI smoke test remain unverified until CI or a Docker-enabled environment runs them. See `docs/AUTHORIZATION_AND_STATE_MATRIX.md` for current endpoint policy. Still not complete: verifying the newly configured GitHub service-container workflow, running the Docker stack, enabling/monitoring its single-replica scheduler, abuse monitoring/edge DDoS protection, lost-token recovery, notification/contact providers, approved partner feeds, and external validation. Do not treat code-level simulation or generated migration SQL as a partner pilot.
+
 ---
 
 ## 1. Executive assessment
@@ -24,13 +28,13 @@ The current code proves several prototype mechanics: text parsing, nearby exact-
 
 | Area | What exists | What it does not establish yet |
 |---|---|---|
-| Flask app | `Backend/app.py`, route blueprints, SQLAlchemy models, demo/partner mode, JWT bootstrap, additive schema changes | Production-grade migrations, monitoring, rate limiting, secret rotation, or uniform authorization for every route |
-| Emergency workflow | Parse, create, exact blood-group bank match, local stock reservation, donor fallback, request capability token, status tracker/cancel | A bank-confirmed reservation, verified requester/hospital, secure contact relay, notification delivery, idempotent workflow, or audited fulfillment |
-| Donors | Token-protected profile reads/preferences/logging; compatibility and distance filtering; in-app alert records | Clinical eligibility, verified donation history, delivery to the donor, token recovery/rotation, or account recovery |
-| Bank partner path | Bank registration, JWT account, owner-scoped stock writes, admin verification API, matched-request queue | Independently verified organization identity, admin console/audit trail, inventory batch/component/expiry model, or guaranteed current stock |
-| Risk dashboard | Historical unmet-supply heuristic with provenance labels and camp-planning copy | A validated 2–4 week forecast, calibrated uncertainty, or enough clean operational history |
-| Frontend | Mobile-first vanilla HTML/CSS/JS PWA; emergency, donor, bank/map, alerts, overview; offline app shell | Automated browser/accessibility testing, localization, a fully offline transaction queue, real push/SMS, or reliable performance measurement |
-| Tests/docs | 14 API tests, README, project review, `.env.example` | CI, race tests, security tests for every route, browser end-to-end tests, current PRD/deck files, or a deployment runbook |
+| Flask app | Role/capability authorization, SQLite demo migrations, Alembic baseline, PostgreSQL driver, Redis shared quotas, security headers, admin bootstrap | Live PostgreSQL/Redis behavior, deployment monitoring/recovery, edge DDoS protection, or external security review |
+| Emergency workflow | Public intake with rate limits/idempotency, exact blood-group matching, app-side holds, request tokens, audited transitions, status/cancel/expiry, manual directions/call path | Verified requester/hospital, centre-confirmed inventory, secure requester-to-centre contact relay, or external message delivery |
+| Donors | Explicit opt-in/withdrawal and consent events, private capabilities, potential donor leads, self-reported interval reminder, in-app inbox | Clinical screening, verified donation history, SMS/push delivery, lost-token recovery, or externally validated consent/retention policy |
+| Bank partner path | Owner-scoped stock/queue actions, admin listing-review page, reasoned approval audit history, stock provenance/freshness | Independent organization verification, partner-approved data feed, component/batch/expiry inventory, or guarantee of current stock |
+| Risk dashboard | Historical unmet-demand indicator with source labels, observed window, and three-month coverage gate | A validated future forecast, calibrated uncertainty, or enough clean permissioned operational history |
+| Frontend | Mobile-first PWA, text-only bank list beside map, provenance disclosures, English-India voice disclosure, static accessibility checks, admin review console | Real browser/screen-reader/mobile validation, reviewed Gujarati/Hindi localization, offline transactions, external push/SMS, or field-performance measurement |
+| Tests/docs | 35 local tests, SQLite migration/schema checks, compile/syntax/lint/audit checks, CI/Compose definitions, authorization/operations/improvement plans | Green CI for current branch, Docker/Compose runtime validation, live PostgreSQL/Redis smoke result, or external pilot evidence |
 
 ### Repository integrity issue found and repaired during this audit
 
@@ -50,11 +54,15 @@ The ZIP artifact remains in the repository root because it was requested. It is 
 
 **Decision:** either remove/disable appointment routes for this MVP or implement a complete authorization model (donor ownership for donor operations; bank ownership for bank operations), data minimization, input validation, and tests. Do not leave an attractive but unsafe endpoint merely because the frontend does not link to it.
 
+**Implementation update (2026-10-22):** the appointment blueprint is no longer registered, so those routes return 404. This is a deliberate deferral, not a completed appointment product.
+
 #### 3.2 “Eligible donor” is not a clinically safe product claim
 
 `donor_eligibility_payload()` and both donor matching paths use a fixed 90-day check. Donor records do not include enough information to establish medical eligibility; no medical officer review, hemoglobin check, screening questionnaire, deferral history, component/donation type, or verified donation record exists. The UI and API currently risk turning “passed a simple date filter” into “eligible.” Official Indian sources describe medical-officer assessment and additional criteria; e-RaktKosh also presents a donor questionnaire and says its answers are general guidance, not a substitute for professional advice. NBTC standards and e-RaktKosh pages differ in how they express interval guidance, so the team must agree the applicable, current protocol with a licensed blood-centre professional.
 
 **Decision:** change the product language to **“potential donor lead—blood centre to screen”** and **“self-reported interval check”** until a clinician-approved policy exists. Never approve or reject a person for donation in this app. Avoid collecting sensitive screening answers unless a partner and qualified clinical workflow require them.
+
+**Implementation update (2026-10-22):** frontend/API copy now describes a self-reported interval reminder and potential donor leads. The date filter remains a crude routing reminder and is not a clinical rule; a licensed centre must define any policy before a pilot.
 
 #### 3.3 “Reservation” currently means an internal counter, not a blood-bank commitment
 
@@ -62,11 +70,15 @@ The ZIP artifact remains in the repository root because it was requested. It is 
 
 **Decision:** call this a **“provisional app-side hold”** in demo mode. In partner mode, distinguish `candidate → sent → acknowledged → centre-confirmed/declined → fulfilled/cancelled`; only use “reserved” after a partner-confirmed action. Display source and last-confirmed time, and mark old stock **stale / call to confirm** rather than matching it as fresh.
 
+**Implementation update (2026-10-22):** provenance/freshness and bank-account-authored acknowledge/callback/decline events now exist. Decline releases the app-side hold; fulfillment requires bank acknowledgment. This remains an in-app assertion; no centre system is contacted, and it is not a partner-confirmed reservation.
+
 #### 3.4 Donor opt-in and personal-data purpose are not strong enough
 
 Donor registration defaults `opted_in_for_alerts` to `True`, and the backend applies `bool(value)` rather than requiring a JSON boolean. This can turn a string such as `"false"` into true. The UI checkbox begins checked. Request intake accepts/stores patient/requester fields and up to 1,000 characters of raw text; raw text may contain names, phone numbers, or other health context. Donor/request capability tokens are stored in plaintext in the database and browser local storage.
 
 **Decision:** make opt-in **false by default**, capture a separate affirmative consent event, reject non-booleans, explain exactly what data is used/shared and for how long, keep request text ephemeral where possible, redact before logs/analytics, and provide an easy withdraw/delete path. Hash capability tokens at rest and support rotation/revocation. Ask a privacy/legal mentor to review the final notice and retention plan; this document is engineering guidance, not legal advice.
+
+**Implementation update (2026-10-22):** donor opt-in defaults off with strict JSON boolean validation and grant/withdrawal events; legacy opt-ins without a grant event are disabled by migration. Raw request text is parsed but not persisted. Capability tokens are hashed server-side, rotatable, and now tab-scoped in browser storage. Data notice wording, legally approved retention, lost-token recovery, and independent legal review remain open.
 
 #### 3.5 Multiple production routes bypass the new bank authorization controls
 
@@ -81,17 +93,19 @@ The new non-demo security covers important bank stock operations, but “product
 
 **Decision:** build an explicit endpoint authorization matrix and apply it to every route. For each endpoint specify anonymous/public, requester capability, donor capability, bank owner, or admin. Add tests for no token, wrong role, wrong owner, expired/revoked token, and object-ID substitution. Keep emergency intake public only if product discovery supports that choice, and then add rate limits, abuse monitoring, field restrictions, and an optional verified callback path.
 
+**Implementation update (2026-10-22):** the endpoint matrix and regression tests are maintained in `docs/AUTHORIZATION_AND_STATE_MATRIX.md` and `Backend/tests/test_api.py`. Prediction writes are admin-only, request/donor capabilities protect scoped routes, donor-alert queries require scope, bank operations check ownership, and emergency intake has persistent/shared rate limits depending on mode. Admin/role, wrong-owner, revoked-token, migration, and race cases have coverage; operational abuse triage and external callback verification remain open.
+
 #### 3.6 Demo mode currently combines synthetic data with authorization bypass
 
 `DEMO_MODE` controls more than the dataset: it enables wildcard CORS, permits unauthenticated bank registration/stock writes, and makes `require_bank_owner()` return success. That is acceptable only for a local throwaway walkthrough. It also means the default demo cannot convincingly demonstrate the owner/admin security story, even though non-demo mode has those controls.
 
-**Decision:** split configuration into independent choices (`SEED_DEMO_DATA`, `REQUIRE_AUTH`, `EXTERNAL_INTEGRATIONS`, `CORS_ORIGINS`, etc.). Build a **safe demo profile** with synthetic seeded users/banks and realistic role checks still enabled. Reserve any auth bypass for localhost-only tests and make startup fail if it is enabled on a public host.
+**Implementation update (2026-10-22):** the first safe-demo boundary is now implemented. `DEMO_MODE` controls synthetic-data labeling/visibility only; `AUTH_BYPASS` defaults false and is enabled only explicitly in isolated test config. Bank register/write/queue operations and prediction writes require their normal JWT roles in demo mode too. CORS is opt-in through exact `CORS_ORIGINS` in every mode, and the bank portal now keeps the owner login visible in demo mode. Tests cover anonymous denial and authenticated owner workflow. Remaining: separate seed behavior already has its own flag, add seeded synthetic operator accounts only if their credentials can be provisioned safely, and further split provider/integration configuration. Do not enable auth bypass on a public process.
 
 #### 3.7 First-donor-acceptance and request creation need concurrency/idempotency tests
 
 The stock counter uses a conditional update, which is a good start. Donor acceptance, however, reads request/alert state and later commits without a compare-and-set/row lock. Two simultaneous acceptances may both see `pending`; a sequential test does not prove “first accept wins” under concurrency. Retries of request creation can also create duplicate emergencies/reservations because there is no idempotency key.
 
-**Decision:** make donor acceptance a single conditional database transition (or locked transaction) and add a concurrency test with two donors. Add request idempotency keys and unique constraints for one stock row per bank plus inventory dimension. Ensure reservation release/consume is tied to a unique reservation record, not a `first()` lookup on a potentially duplicated stock row.
+**Implementation update (2026-10-22):** donor acceptance and stock reservation use conditional updates; tests exercise concurrent donor acceptance and request creation/idempotency, and stock rows/reservations have uniqueness constraints. The current stock dimension remains blood-group-only; component/lot-level inventory is intentionally deferred pending centre guidance.
 
 ### P1 — Needed for an honest and genuinely differentiated product
 
@@ -99,13 +113,13 @@ The stock counter uses a conditional update, which is a good start. Donor accept
 
 `Stock` only models `(blood_bank_id, blood_type, units_available, reserved_units)`. It has a `last_updated` timestamp but no blood component, source, freshness policy, lot/expiry, or external source identifier; the database does not enforce one row per bank/type. e-RaktKosh’s public search exposes blood group and **component** selection and a **Last Updated** field. Its public surface also includes bank/camp information. The current model therefore cannot faithfully match PRBC vs platelets vs plasma, detect expired inventory, or express confidence in a stale record.
 
-**Decision:** for the next product slice, choose one clinically meaningful component (with blood-centre advice), add component, source, `observed_at`, `expires_at`/batch where permitted, verification state, and a unique inventory key. Do not attempt to model every component/compatibility edge case in a weekend; make unsupported needs visible and route them to a human.
+**Implementation update (2026-10-22):** source, observation time, verification state, freshness filtering, and a unique bank/blood-group stock key are implemented. Component, lot, expiry, and component-specific matching remain intentionally unimplemented until participating centres advise what they can maintain and verify.
 
 #### 3.9 The “28-day forecast” is a historical category, not yet a forecast
 
 `score_shortage_risk()` uses total unmet share and a light monthly adjustment. The seasonal adjustment divides the current month’s count by the average across the number of months present, which is not a sound same-month seasonal baseline. The score then labels the next 28 days despite no demonstrated training/backtest against future outcomes. The endpoint is public, and the frontend may trigger a prediction run when loading the dashboard. With limited or synthetic history, the useful answer is **“insufficient verified history”**, not a confident category.
 
-**Decision:** for the demo, rename it **“historical unmet-demand signal”** and show its exact calculation/data window. Only call it a forecast after implementing time-based holdout backtesting, simple baseline comparisons, calibration/uncertainty, and a minimum-data gate. Use actual operational outcomes, not generated seed data, for any performance claim.
+**Implementation update (2026-10-22):** the UI/API now call this a historical unmet-demand indicator, expose the exact aggregate ratio and observed date window, require three distinct months per blood group, and invalidate prior future-window heuristic cache rows. No forecast is produced. A validated predictive model remains out of scope until permissioned operational outcomes and backtesting evidence exist.
 
 #### 3.10 No real notification/handoff channel closes the emergency loop
 
@@ -113,11 +127,11 @@ Donor alerts are database rows displayed when a donor opens the app; no SMS, pus
 
 **Decision:** add an adapter-based notification service and a minimal auditable delivery state (`queued/sent/failed/acknowledged`). For a hackathon, use a sandbox/fake provider and label it; for a field PoC, pick **one** approved channel with consent, opt-out, delivery receipts, and partner ownership. Add a deliberate human contact bridge—preferably the blood centre calls the requester through a consented/controlled relay, rather than exposing donor or patient contact data broadly.
 
+**Implementation update (2026-10-22):** `Backend/notifications.py` now defines a notification-adapter contract and an `InAppInboxAdapter` that persists actionable `DonorAlert` rows. API and UI say alerts are only available in-app (`external_delivery: false`); the internal `sent` state means response availability, not proof of delivery. No external provider, provider outbox, delivery receipt, or contact relay is implemented. The next externally validated step is to select one consented channel with a partner; only then should an external adapter/outbox be enabled.
+
 #### 3.11 Database migrations and supported deployment need a clear choice
 
-`app.py` runs `db.create_all()` and a hand-written `PRAGMA table_info(...)` migration on import. `PRAGMA` is SQLite-specific, while the README says any SQLAlchemy `DATABASE_URL` can be used. This will fail for PostgreSQL and is not a durable migration history. Running schema changes at web-process import is also risky with multiple workers. `app.py` also launches Flask’s development server directly; that is appropriate for local demo only, not a public pilot deployment.
-
-**Decision:** adopt Flask-Migrate/Alembic, create and test versioned migrations, and choose SQLite for local demo or PostgreSQL for a shared pilot. Correct the README to match actual support. Add a production startup check rather than silently mutating schema on every import.
+**Implementation update (2026-10-22):** non-demo app import no longer creates or mutates schema. A Flask-Migrate/Alembic baseline now creates the current schema; `flask db upgrade` is exercised in CI against a fresh SQLite database, and PostgreSQL offline SQL generation was checked locally. `flask adopt-legacy-sqlite` runs the additive compatibility path and stamps the Alembic baseline for existing SQLite files after a backup. PostgreSQL is wired through psycopg, but no live PostgreSQL service was available for runtime/upgrade testing. Demo mode remains SQLite-only and uses the legacy additive ledger. Gunicorn is included as the production WSGI server; deployment still requires provisioned PostgreSQL, Redis, secrets, TLS, backups, and operator-managed scheduling/monitoring.
 
 ### P2 — Quality, accessibility, and demo polish
 
@@ -126,6 +140,8 @@ Donor alerts are database rows displayed when a donor opens the app; no SMS, pus
 - The frontend is a single large HTML page, a large JS file, and mostly minified CSS. This is fast for a hackathon, but changes are hard to verify. Split by feature and add browser tests before substantially expanding it.
 - No CI, lint/type checks, browser automation, accessibility checks, security dependency scanning, operational logs, backups, or deployment runbook were found. There are 14 API tests, but no tests for the appointment route, many authorization routes, concurrency, real browser/PWA install, or migrations.
 - Several copy elements still overstate “eligible donors,” “live”/reservation semantics, “lives touched” (a fixed `donations × 3` estimate), or a 2–4 week forecast. Use “potential donor lead,” “self-reported,” “historical signal,” and sourced/qualified impact language.
+
+**Implementation update (2026-10-22):** CI now runs small static HTML checks for labeled controls, named buttons, and image alt attributes. The request form discloses that browser speech recognition is English (India) only and audio handling depends on the browser/provider. These changes do not substitute for browser automation, keyboard/screen-reader testing, or a WCAG audit.
 
 ---
 

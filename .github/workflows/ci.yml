@@ -1,0 +1,111 @@
+name: BloodBridge CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: bloodbridge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d bloodbridge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: Backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r Backend/requirements.txt pytest pip-audit ruff
+      - name: Python compile check
+        run: python -m compileall -q Backend
+      - name: Python critical lint checks
+        run: ruff check Backend --select E9,F63,F7,F82
+      - name: Alembic fresh-database smoke test
+        working-directory: Backend
+        env:
+          FLASK_APP: app:app
+          BLOODBRIDGE_DEMO_MODE: "false"
+          JWT_SECRET_KEY: ci-only-secret-not-for-deployment-0123456789
+          REDIS_URL: redis://localhost:6379/0
+          BLOODBRIDGE_ADMIN_EMAIL: ci-admin@example.test
+          BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
+          DATABASE_URL: sqlite:////tmp/bloodbridge-ci-migrations.db
+        run: |
+          flask db upgrade
+          flask db check
+          flask bootstrap-admin
+      - name: PostgreSQL migration SQL compilation
+        working-directory: Backend
+        env:
+          FLASK_APP: app:app
+          BLOODBRIDGE_DEMO_MODE: "false"
+          JWT_SECRET_KEY: ci-only-secret-not-for-deployment-0123456789
+          REDIS_URL: redis://localhost:6379/0
+          BLOODBRIDGE_ADMIN_EMAIL: ci-admin@example.test
+          BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
+          DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1/bloodbridge
+        run: |
+          flask db upgrade --sql > /tmp/bloodbridge-postgresql-migration.sql
+          grep -q 'CREATE TABLE blood_banks' /tmp/bloodbridge-postgresql-migration.sql
+      - name: Live PostgreSQL and Redis smoke test
+        working-directory: Backend
+        env:
+          FLASK_APP: app:app
+          BLOODBRIDGE_DEMO_MODE: "false"
+          JWT_SECRET_KEY: ci-only-secret-not-for-deployment-0123456789
+          REDIS_URL: redis://localhost:6379/0
+          BLOODBRIDGE_ADMIN_EMAIL: ci-admin@example.test
+          BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
+          DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/bloodbridge
+        run: |
+          flask db upgrade
+          flask db check
+          flask bootstrap-admin
+          python tests/smoke_production_services.py
+      - name: Container stack configuration validation
+        env:
+          POSTGRES_PASSWORD: ci-postgres-url-safe-password
+          REDIS_PASSWORD: ci-redis-url-safe-password
+          JWT_SECRET_KEY: ci-only-secret-not-for-deployment-0123456789
+          BLOODBRIDGE_ADMIN_EMAIL: ci-admin@example.test
+          BLOODBRIDGE_ADMIN_PASSWORD: ci-only-admin-password
+        run: docker compose config --quiet
+      - name: API, security, and frontend static accessibility tests
+        run: |
+          cd Backend
+          pytest -q
+      - name: Frontend JavaScript syntax
+        run: node --check Frontend/assets/app.js
+      - name: Dependency vulnerability audit
+        run: pip-audit -r Backend/requirements.txt

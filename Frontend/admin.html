@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>BloodBridge Admin — Listing Review</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <style>
+    .admin-shell{max-width:980px;margin:0 auto;padding:28px 18px 60px}.admin-header{margin-bottom:22px}.admin-header h1{margin:0 0 8px}.admin-warning,.admin-notice{padding:12px 14px;border:1px solid #ead9ab;background:#fff9e9;border-radius:8px;margin:12px 0;color:#604f2f}.admin-notice[role=alert]{border-color:#efc6cc;background:#fff2f3;color:#862235}.admin-panel{background:#fff;border:1px solid #ececef;border-radius:10px;padding:20px;margin:18px 0}.admin-form{display:grid;gap:13px;max-width:460px}.admin-form label,.review-field label{display:grid;gap:6px;font-weight:600}.admin-form input,.review-field input,.review-field select{padding:10px;border:1px solid #d8d8dd;border-radius:6px}.admin-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.admin-list{display:grid;gap:14px;margin-top:18px}.review-card{border:1px solid #e7e7eb;border-radius:8px;padding:16px}.review-card h3{margin:0 0 8px}.review-meta{color:#65666e;font-size:13px;line-height:1.6}.review-form{display:grid;grid-template-columns:minmax(200px,1fr) auto;gap:10px;align-items:end;margin-top:14px}.review-field{display:grid;gap:8px}.review-actions{display:flex;gap:8px;flex-wrap:wrap}.admin-footer{color:#777;font-size:13px;margin-top:26px}@media(max-width:600px){.review-form{grid-template-columns:1fr}.admin-shell{padding:20px 12px}}
+  </style>
+  <script src="/assets/admin.js" defer></script>
+</head>
+<body>
+  <main class="admin-shell">
+    <header class="admin-header">
+      <p class="eyebrow">BLOODBRIDGE · INTERNAL TOOL</p>
+      <h1>Bank listing review</h1>
+      <p class="intro">This tool records app-level listing approval only. It does not independently verify an organization, contact, stock, or clinical suitability.</p>
+    </header>
+    <aside class="admin-warning" role="note"><strong>Do not enter patient or donor information.</strong> Review only information you are authorized to handle. Approval reasons are stored in an audit log.</aside>
+    <div id="admin-notice" class="admin-notice hidden" role="status" aria-live="polite"></div>
+    <section id="admin-login-panel" class="admin-panel" aria-labelledby="admin-login-title">
+      <h2 id="admin-login-title">Administrator sign in</h2>
+      <form id="admin-login-form" class="admin-form">
+        <label for="admin-email">Administrator email</label>
+        <input id="admin-email" type="email" autocomplete="username" required>
+        <label for="admin-password">Password</label>
+        <input id="admin-password" type="password" autocomplete="current-password" required>
+        <button class="button button-primary" type="submit">Sign in</button>
+      </form>
+    </section>
+    <section id="admin-console" class="admin-panel hidden" aria-labelledby="admin-console-title">
+      <div class="admin-toolbar">
+        <div><h2 id="admin-console-title">Listings</h2><p id="admin-session-label" class="field-help"></p></div>
+        <div class="review-actions"><button id="admin-refresh" class="button button-outline" type="button">Refresh</button><button id="admin-signout" class="button button-outline" type="button">Sign out</button></div>
+      </div>
+      <div class="review-field">
+        <label for="approval-filter">Filter listings</label>
+        <select id="approval-filter"><option value="pending">Pending app review</option><option value="approved">App-approved</option><option value="all">All listings</option></select>
+      </div>
+      <div id="admin-listings" class="admin-list" aria-live="polite"><p class="empty-state">Sign in to load listings.</p></div>
+    </section>
+    <footer class="admin-footer">Access is recorded by administrator account ID. This page is not a substitute for formal organization verification, clinical review, or partner approval.</footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,89 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bloodbridge}
+      POSTGRES_USER: ${POSTGRES_USER:-bloodbridge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - bloodbridge-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    volumes:
+      - bloodbridge-redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    environment: &app-environment
+      BLOODBRIDGE_DEMO_MODE: "false"
+      BLOODBRIDGE_SEED_DEMO: "false"
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-bloodbridge}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-bloodbridge}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      BLOODBRIDGE_ADMIN_EMAIL: ${BLOODBRIDGE_ADMIN_EMAIL:?Set BLOODBRIDGE_ADMIN_EMAIL in .env}
+      BLOODBRIDGE_ADMIN_PASSWORD: ${BLOODBRIDGE_ADMIN_PASSWORD:?Set BLOODBRIDGE_ADMIN_PASSWORD in .env}
+      BLOODBRIDGE_TRUSTED_PROXY_HOPS: ${BLOODBRIDGE_TRUSTED_PROXY_HOPS:-0}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    command: ["sh", "-c", "flask db upgrade && flask bootstrap-admin"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    environment: *app-environment
+    ports:
+      - "127.0.0.1:${BLOODBRIDGE_HOST_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  expiry-scheduler:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    environment:
+      <<: *app-environment
+      BLOODBRIDGE_EXPIRY_INTERVAL_SECONDS: ${BLOODBRIDGE_EXPIRY_INTERVAL_SECONDS:-300}
+    command: ["python", "scheduler.py"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  bloodbridge-postgres:
+  bloodbridge-redis:
